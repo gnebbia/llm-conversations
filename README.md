@@ -3,23 +3,26 @@
 An interactive terminal browser for the
 [llm](https://github.com/simonw/llm) tool conversation logs.
 
-It adds an `llm conversations` command using `fzf` for navigation and
-multi-selection and `glow` for Markdown rendering.
+It adds an `llm conversations` command with a curses-based split-pane browser.
+The conversation list and Markdown preview sit side by side; drag the divider
+with the mouse or use the keyboard to resize either pane.
 
-NOTE: This plugin also has a similar companion bash script
-`llm-conversations-bash-script.sh` which does exactly the same thing
-in case for any reason you do not want to install an llm plugin.
+A companion `llm-conversations-bash-script.sh` is also included. It retains
+the original fzf-based browser and is useful as a standalone shell alternative;
+the resizable mouse divider described below belongs to the Python plugin UI.
 
 ## Features
 
 - Browse conversations in a compact list
-- Search with `fzf`
-- Live Glow-rendered preview of the conversation under the cursor
+- Search/filter conversations in the browser
+- Live Markdown preview of the conversation under the cursor, rendered with Glow
+  formatting and terminal colors
 - Browse the complete conversation with Glow
 - Save complete conversations as Markdown
 - Extract code blocks from the last answer
 - Save extracted code blocks as individual files
 - Multi-select conversations with `Tab`
+- In-browser action popup for viewing, saving, extracting, and deleting conversations
 - Bulk save, extract and delete
 - Delete conversations with a database backup first
 - `-s` for a compact non-interactive list
@@ -28,10 +31,12 @@ in case for any reason you do not want to install an llm plugin.
 
 ## Requirements
 
-Python 3.10 or newer, Simon Willison's `llm`, `fzf` and `glow`.
-
-The plugin itself is Python-only. `fzf` and `glow` are external terminal
-programs used by the interactive UI.
+Python 3.10 or newer, Simon Willison's `llm`, and `glow`. The Python browser
+uses the standard-library `curses` module; `glow` renders the live preview and
+is also used when opening a full conversation. ANSI colors and text styles from
+Glow are preserved inside the preview pane. When Glow is unavailable, the
+browser falls back to a built-in renderer for common Markdown elements. The
+optional Bash companion additionally requires `fzf`.
 
 ## Installation on Arch Linux
 
@@ -39,7 +44,9 @@ Install the terminal dependencies:
 
 ```bash
 sudo pacman -Syu
-sudo pacman -S fzf glow
+sudo pacman -S glow
+# Optional, only for the companion Bash script:
+sudo pacman -S fzf
 ```
 
 Install LLM itself in the environment you normally use for it. For example, with `pipx`:
@@ -80,8 +87,8 @@ llm conversations -h
 Extract the archive first:
 
 ```bash
-tar -xzf llm-conversations-0.1.0.tar.gz
-cd llm-conversations-0.1.0
+tar -xzf llm-conversations-0.1.2.tar.gz
+cd llm-conversations-0.1.2
 ```
 
 Then install it into the same environment as LLM:
@@ -130,40 +137,55 @@ The command is registered using LLM's documented `register_commands(cli)` plugin
 
 ### Conversation browser
 
+The browser has a conversation list on the left and a live Markdown preview on
+the right. Drag the vertical divider with the mouse to resize the two panes.
+The divider can also be resized from the keyboard. The bottom status area
+always shows `? Shortcuts`; press `?` at any time in the browser to open the
+complete shortcut reference.
+
+The preview pane uses the configured Glow style (default: `dark`) and keeps
+headings, lists, tables, code fences, inline emphasis, and syntax colors. Set
+`LLM_CONVERSATIONS_GLOW_STYLE` to another Glow style name to change its theme.
+
 | Key | Action |
 |---|---|
-| `↑` / `↓` | Move through conversations |
-| Type | Search/filter |
-| `Tab` | Select/unselect conversation |
-| `Shift-Tab` | Reverse selection |
-| `Ctrl-A` | Select all visible conversations |
-| `Enter` | Open actions for selected conversations |
-| `Ctrl-X` | Delete selected conversations |
-| `Ctrl-C` | Quit |
-
-The preview always follows the conversation currently under the cursor, even when several conversations are selected.
+| `↑` / `↓` or `j` / `k` | Move through conversations |
+| `Page Up` / `Page Down` | Move the list by one page |
+| `/` | Search/filter conversations; `Enter` applies and `Esc` cancels |
+| `Tab` | Select/unselect the current conversation |
+| `Shift-Tab` | Toggle selection and move to the previous conversation |
+| `Ctrl-A` | Select all conversations matching the filter |
+| `Backspace` | Clear all selections |
+| `Enter` | Open an Actions popup over the browser for selected/current conversations |
+| `Ctrl-X` | Delete selected/current conversations |
+| `[` / `←` | Shrink the left/list pane; preview grows |
+| `]` / `→` | Grow the left/list pane; preview shrinks |
+| Mouse drag | Drag the vertical divider to resize both panes |
+| `?` | Show all keyboard shortcuts |
+| `q` / `Esc` / `Ctrl-C` | Quit the browser |
 
 ### Preview scrolling
 
 | Key | Action |
 |---|---|
-| `Ctrl-U` | Scroll preview up |
-| `Ctrl-D` | Scroll preview down |
-| `Ctrl-F` | Page down |
-| `Ctrl-B` | Page up |
+| `Ctrl-U` / `Ctrl-D` | Scroll preview half a page up / down |
+| `Ctrl-B` / `Ctrl-F` | Scroll preview one page up / down |
 
-### Action menu
+### Actions popup
 
-After pressing `Enter`:
+Pressing `Enter` opens a centered action popup over the browser without first
+returning to the shell. Use `↑` / `↓` and `Enter` to choose an action, or press
+its letter directly. `Esc` or `b` closes the popup and returns to the browser;
+`q` quits.
 
 | Key | Action |
 |---|---|
 | `v` | View selected conversation(s) with Glow |
 | `s` | Save selected conversation(s) as Markdown |
-| `e` | Extract code from selected last answers |
+| `e` | Extract code blocks from selected last answers |
 | `x` | Extract and save code blocks |
 | `d` | Delete selected conversation(s) |
-| `b` | Return to browser |
+| `b` / `Esc` | Close the popup and return to browser |
 | `q` | Quit |
 
 ## Saved conversations
@@ -237,8 +259,7 @@ Current settings include:
 - Markdown export directory
 - extracted-code directory
 - Glow style
-- fzf preview layout
-- fzf height
+- initial split ratio (35% list / 65% preview)
 
 The data directories use the XDG data directory convention by default.
 
@@ -280,3 +301,9 @@ and part rows.
 
 A database backup is made immediately before the destructive operation.
 
+
+
+## License
+
+This project is distributed under the GNU General Public License, version 3
+(GPL-3.0-only). See [LICENSE](LICENSE) for the complete license text.

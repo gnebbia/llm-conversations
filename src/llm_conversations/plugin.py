@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import shlex
-import subprocess
-import sys
 from pathlib import Path
 
 import click
@@ -11,9 +8,7 @@ import llm
 from .config import (
     BACKUP_DIR,
     CODE_DIR,
-    DEFAULT_FZF_HEIGHT,
     DEFAULT_GLOW_STYLE,
-    DEFAULT_PREVIEW_WINDOW,
     EXPORT_DIR,
 )
 from .core import (
@@ -25,22 +20,11 @@ from .core import (
     slugify,
 )
 from .db import DatabaseError, backup_database, backup_path, clear_conversations, delete_conversations
-from .runtime import CommandError, conversation_markdown, database_path, glow, load_log_json, require_executable
+from .runtime import CommandError, conversation_markdown, database_path, glow, load_log_json
+from .ui import ResizableUI
 
 
-APP_VERSION = "0.1.0"
-
-
-def _summary_line(summary: ConversationSummary) -> str:
-    return "\t".join(
-        (
-            summary.id,
-            summary.date,
-            str(summary.messages),
-            summary.model,
-            summary.preview,
-        )
-    )
+APP_VERSION = "0.1.2"
 
 
 def _display_line(summary: ConversationSummary) -> str:
@@ -59,82 +43,18 @@ def _print_summary_list(summaries: list[ConversationSummary]) -> None:
         click.echo(_display_line(summary))
 
 
-def _require_fzf() -> str:
-    return require_executable("fzf")
+def _run_browser(
+    summaries: list[ConversationSummary],
+    *,
+    status_message: str = "",
+) -> tuple[str, list[str]] | None:
+    """Run the interactive curses browser."""
+    return ResizableUI(summaries, status_message=status_message).run()
 
 
-def _fzf_preview_command() -> str:
-    python = shlex.quote(sys.executable)
-    style = shlex.quote(DEFAULT_GLOW_STYLE)
-    return (
-        f"{python} -m llm_conversations.preview "
-        f"--cid {{1}} --style {style} 2>/dev/null"
-    )
-
-
-def _run_fzf(summaries: list[ConversationSummary]) -> tuple[str, list[str]] | None:
-    _require_fzf()
-
-    input_data = "\n".join(_summary_line(summary) for summary in summaries) + "\n"
-
-    command = [
-        "fzf",
-        "--ansi",
-        "--layout=reverse",
-        f"--height={DEFAULT_FZF_HEIGHT}",
-        "--border",
-        "--multi",
-        "--no-mouse",
-        "--delimiter=\t",
-        "--with-nth=2..",
-        "--prompt=> ",
-        "--pointer=▶",
-        "--marker=✓",
-        "--expect=ctrl-x",
-        "--header=LLM conversations | Tab select | Ctrl-A select all | Enter open | Ctrl-X delete",
-        f"--preview={_fzf_preview_command()}",
-        f"--preview-window={DEFAULT_PREVIEW_WINDOW}",
-        "--bind=ctrl-u:preview-half-page-up",
-        "--bind=ctrl-d:preview-half-page-down",
-        "--bind=ctrl-f:preview-page-down",
-        "--bind=ctrl-b:preview-page-up",
-    ]
-
-    result = subprocess.run(
-        command,
-        input=input_data,
-        text=True,
-        stdout=subprocess.PIPE,
-        check=False,
-    )
-
-    if result.returncode not in (0, 1, 130):
-        raise CommandError(f"fzf exited with status {result.returncode}")
-    if result.returncode in (1, 130):
-        return None
-
-    lines = result.stdout.splitlines()
-    if not lines:
-        return None
-
-    key = lines[0]
-    selected_lines = lines[1:]
-    if not selected_lines and key not in ("ctrl-x", ""):
-        selected_lines = [key]
-        key = ""
-
-    ids = []
-    for line in selected_lines:
-        if line:
-            ids.append(line.split("\t", 1)[0])
-
-    if not ids:
-        return None
-
-    return key, ids
-
-
-def _summaries_by_id(summaries: list[ConversationSummary]) -> dict[str, ConversationSummary]:
+def _summaries_by_id(
+    summaries: list[ConversationSummary],
+) -> dict[str, ConversationSummary]:
     return {summary.id: summary for summary in summaries}
 
 
@@ -268,103 +188,71 @@ def _clear_all(*, assume_yes: bool = False) -> None:
     click.echo(f"Deleted {len(summaries)} conversation(s).")
 
 
-def _action_menu(selected: list[ConversationSummary]) -> str:
-    click.echo()
-    click.echo(f"Selected: {len(selected)} conversation(s)")
-    click.echo()
-    click.echo("[v] View whole conversation(s) with glow")
-    click.echo("[s] Save whole conversation(s) as Markdown")
-    click.echo("[e] Extract code blocks from last answer(s)")
-    click.echo("[x] Extract and save code blocks")
-    click.echo("[d] Delete selected conversation(s)")
-    click.echo("[b] Back to list")
-    click.echo("[q] Quit")
-    click.echo()
-
-    action = click.prompt(
-        "Choose",
-        type=click.Choice(["v", "s", "e", "x", "d", "b", "q"], case_sensitive=False),
-        default="b",
-        show_default=False,
-        prompt_suffix=": ",
-    )
-    return action.lower()
-
-
 def _interactive(summaries: list[ConversationSummary]) -> None:
+    """Run the browser and dispatch actions selected in its in-TUI popup."""
+    status_message = ""
     while True:
-        selection = _run_fzf(summaries)
+        selection = _run_browser(summaries, status_message=status_message)
+        status_message = ""
         if selection is None:
             return
 
-        key, ids = selection
+        action, ids = selection
         by_id = _summaries_by_id(summaries)
         selected = [by_id[cid] for cid in ids if cid in by_id]
         if not selected:
             continue
 
-        if key == "ctrl-x":
+        if action in ("ctrl-x", "d"):
             try:
                 deleted = _delete_selected(selected)
             except (CommandError, DatabaseError) as exc:
                 raise click.ClickException(str(exc)) from exc
             if deleted:
-                # Refresh summaries after deletion.
                 logs = load_log_json()
                 summaries = conversation_summaries(logs)
                 if not summaries:
                     click.echo("No conversations remain.")
                     return
+                status_message = f"Deleted {len(selected)} conversation(s)"
+            else:
+                status_message = "Deletion cancelled"
+            click.pause("\nPress any key to return to the conversation browser...")
             continue
 
-        while True:
-            action = _action_menu(selected)
+        if action == "v":
+            try:
+                markdown = _combined_markdown(selected)
+                glow(markdown, pager=True, style=DEFAULT_GLOW_STYLE)
+            except CommandError as exc:
+                raise click.ClickException(str(exc)) from exc
+            status_message = "Returned from Glow viewer"
 
-            if action == "v":
-                try:
-                    markdown = _combined_markdown(selected)
-                    glow(markdown, pager=True, style=DEFAULT_GLOW_STYLE)
-                except CommandError as exc:
-                    raise click.ClickException(str(exc)) from exc
+        elif action == "s":
+            try:
+                paths = _save_conversations(selected)
+            except CommandError as exc:
+                raise click.ClickException(str(exc)) from exc
+            for path in paths:
+                click.echo(f"Saved: {path}")
+            if not paths:
+                click.echo("Nothing saved.")
+            status_message = f"Saved {len(paths)} conversation(s) as Markdown"
+            click.pause("\nPress any key to return to the conversation browser...")
 
-            elif action == "s":
-                try:
-                    paths = _save_conversations(selected)
-                except CommandError as exc:
-                    raise click.ClickException(str(exc)) from exc
-                for path in paths:
-                    click.echo(f"Saved: {path}")
-                if not paths:
-                    click.echo("Nothing saved.")
+        elif action == "e":
+            _print_code_blocks(selected)
+            status_message = "Code block extraction complete"
+            click.pause("\nPress any key to return to the conversation browser...")
 
-            elif action == "e":
-                _print_code_blocks(selected)
-
-            elif action == "x":
-                paths = _save_code_blocks(selected)
-                for path in paths:
-                    click.echo(f"Saved: {path}")
-                if not paths:
-                    click.echo("No code blocks found in the selected last answers.")
-
-            elif action == "d":
-                try:
-                    deleted = _delete_selected(selected)
-                except (CommandError, DatabaseError) as exc:
-                    raise click.ClickException(str(exc)) from exc
-                if deleted:
-                    logs = load_log_json()
-                    summaries = conversation_summaries(logs)
-                    if not summaries:
-                        click.echo("No conversations remain.")
-                        return
-                    break
-
-            elif action == "b":
-                break
-
-            elif action == "q":
-                return
+        elif action == "x":
+            paths = _save_code_blocks(selected)
+            for path in paths:
+                click.echo(f"Saved: {path}")
+            if not paths:
+                click.echo("No code blocks found in the selected last answers.")
+            status_message = f"Saved {len(paths)} extracted code block(s)"
+            click.pause("\nPress any key to return to the conversation browser...")
 
 
 def _show_help_examples() -> str:
@@ -372,7 +260,7 @@ def _show_help_examples() -> str:
 Examples:
 
   llm conversations
-      Open the interactive browser.
+      Open the interactive, mouse-resizable split-pane browser.
 
   llm conversations -s
       Print a compact conversation list and exit.
@@ -380,24 +268,37 @@ Examples:
   llm conversations -c
       Back up the log database, confirm, then delete all conversations.
 
-Interactive controls:
+Interactive browser shortcuts:
 
-  ↑ / ↓        Move through conversations
-  Tab          Select / unselect a conversation
-  Shift-Tab    Reverse selection
-  Ctrl-A       Select all visible conversations
-  Enter        Open actions for selected conversations
-  Ctrl-X       Delete selected conversations
+  ↑ / ↓ or j / k     Move through conversations
+  Page Up / Down    Move the list by one page
+  /                  Search/filter conversations
+  Tab                Select / unselect the current conversation
+  Backspace          Clear all selections
+  Shift-Tab           Select and move to the previous conversation
+  Ctrl-A             Select all conversations matching the filter
+  Enter              Open actions for selected/current conversations
+  Ctrl-X             Delete selected/current conversations
+  [ / ←              Shrink the left/list pane; preview grows
+  ] / →              Grow the left/list pane; preview shrinks
+  Mouse drag         Drag the vertical divider to resize both panes
+  ?                  Show the complete shortcut reference
+  q / Esc / Ctrl-C   Quit
 
-Action menu:
+In-browser Actions popup (press Enter):
 
-  v            View selected conversation(s) with Glow
-  s            Save selected conversation(s) as Markdown
-  e            Extract code from selected last answers
-  x            Extract and save code blocks
-  d            Delete selected conversation(s)
-  b            Return to the browser
-  q            Quit
+  v                  View selected conversation(s) with Glow
+  s                  Save selected conversation(s) as Markdown
+  e                  Extract code blocks from last answer(s)
+  x                  Extract and save code blocks
+  d                  Delete selected conversation(s)
+  b                  Close the popup and return to the browser
+  q                  Quit
+
+Preview scrolling:
+
+  Ctrl-U / Ctrl-D    Scroll preview half a page up / down
+  Ctrl-B / Ctrl-F    Scroll preview one page up / down
 """.strip()
 
 

@@ -1,21 +1,21 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-conversations"
-version = "0.1.0"
-description = "Interactive fzf/Glow browser for Simon Willison's LLM conversation logs"
+version = "0.1.2"
+description = "Resizable terminal browser for Simon Willison's LLM conversation logs"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 dependencies = [
   "llm>=0.32",
   "click>=8.1",
 ]
 classifiers = [
   "Environment :: Console",
-  "License :: OSI Approved :: Apache Software License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
   "Topic :: Utilities",

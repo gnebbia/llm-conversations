@@ -109,7 +109,7 @@ def code_blocks(markdown: str) -> list[tuple[str, str]]:
 
 
 def preview_conversation(cid: str, style: str) -> int:
-    """Entry point used by fzf's preview process."""
+    """Render a conversation preview as a standalone terminal process."""
     try:
         markdown = conversation_markdown(cid)
         width = os.environ.get("FZF_PREVIEW_COLUMNS", "80")
